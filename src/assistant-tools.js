@@ -20,6 +20,10 @@
     ? require('./policy.js')
     : globalThis.RentalPolicy;
 
+  const shiftPlan = typeof module !== 'undefined'
+    ? require('./shift-plan.js')
+    : globalThis.RentalShiftPlan;
+
   function createAssistantTools(deps = {}) {
     const store = deps.store;
     if (!store || typeof store.getState !== 'function') {
@@ -301,6 +305,43 @@
       };
     }
 
+    /** Build a verified batch plan to move a share of a date's reservations. Read-only. */
+    function proposeShiftPlan(input = {}) {
+      const date = input.date || store.anchorDate || null;
+      const fraction = Number.isFinite(input.fraction) ? input.fraction : 0.5;
+      const plan = shiftPlan.buildShiftPlan(state(), { date, fraction });
+      if (!plan.ok) {
+        return { ok: false, code: plan.code || 'validation', error: plan.error };
+      }
+      return {
+        ok: true,
+        found: plan.found,
+        plan,
+        message: plan.summary,
+      };
+    }
+
+    /** Stage a verified shift plan in the Operations inbox. Changes no reservation. */
+    function createShiftProposal(input = {}) {
+      const plan = input.plan || {};
+      const result = store.stagePlanProposal({
+        date: plan.date,
+        actions: plan.actions,
+        summary: plan.summary,
+        detail: plan.detail,
+        solverMs: plan.solverMs,
+      });
+      if (!result.ok) {
+        return { ok: false, code: result.code || 'validation', error: result.error };
+      }
+      return {
+        ok: true,
+        proposal: result.proposal,
+        event: result.event,
+        message: `Proposal ${result.proposal.id} staged in Operations with ${result.proposal.actions.length} move(s). Nothing has moved yet.`,
+      };
+    }
+
     return {
       check_availability: checkAvailability,
       create_reservation: createReservation,
@@ -310,6 +351,8 @@
       get_item: getItem,
       get_handoff_context: getHandoffContext,
       create_handoff: createHandoff,
+      propose_shift_plan: proposeShiftPlan,
+      create_shift_proposal: createShiftProposal,
     };
   }
 

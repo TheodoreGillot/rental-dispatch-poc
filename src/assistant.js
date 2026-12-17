@@ -27,6 +27,9 @@
   const CREATE_WORDS = /\b(book|booking|reserve|reservation|rent|create)\b/i;
   const AVAILABILITY_WORDS = /\b(available|availability|free|check)\b/i;
   const HELP_WORDS = /^(hi|hello|hey|help)\b|\b(what can you do|how does this work)\b/i;
+  const SHIFT_ACTION = /\b(propose|plan|re-?plan|move|shift|spread|reschedule)\b/i;
+  const SHIFT_SCOPE = /\b(today|tonight)\b/i;
+  const SHIFT_AMOUNT = /\b(half|all|every|whole)\b|\b\d+\s*%/i;
 
   function response(parts) {
     return {
@@ -53,6 +56,7 @@
   function parseIntent(text) {
     const value = String(text);
     if (FEE_WORDS.test(value)) return 'question';
+    if (SHIFT_ACTION.test(value) && SHIFT_SCOPE.test(value) && SHIFT_AMOUNT.test(value)) return 'replan';
     // A reservation id plus lookup wording is a lookup even though the word
     // "reservation" also appears in the create pattern.
     if (RESERVATION_ID.test(value) && LOOKUP_WORDS.test(value)) return 'lookup';
@@ -571,6 +575,73 @@
       });
     }
 
+    function parseShiftFraction(text) {
+      const percent = /\b(\d{1,3})\s*%/i.exec(String(text));
+      if (percent) return Math.min(1, Math.max(0.01, Number(percent[1]) / 100));
+      if (/\b(all|every|whole)\b/i.test(text)) return 1;
+      if (/\bhalf\b/i.test(text)) return 0.5;
+      return 0.5;
+    }
+
+    function proposeShift(text, initialCalls = []) {
+      const calls = [...initialCalls];
+      const fraction = parseShiftFraction(text);
+      const result = record(calls, 'propose_shift_plan', { fraction }, getTools().propose_shift_plan({ fraction }));
+      if (!result.ok) {
+        return response({
+          intent: 'replan',
+          status: 'error',
+          text: `I could not build the plan: ${result.error} Nothing was changed.`,
+          toolCalls: calls,
+        });
+      }
+      const plan = result.plan;
+      if (!plan.found) {
+        return response({
+          intent: 'replan',
+          status: 'ok',
+          text: `${plan.summary} ${plan.detail}`,
+          toolCalls: calls,
+        });
+      }
+      const lines = plan.selected
+        .map((row) => `${row.reservationId} (${row.customerName}): ${row.from.start} to ${row.from.end} → ${row.to.start} to ${row.to.end}`)
+        .join('\n');
+      const skipped = plan.skipped && plan.skipped.length
+        ? `\n\nLeft in place: ${plan.skipped.map((row) => row.reservationId).join(', ')} — ${plan.skipped[0].reason}.`
+        : '';
+      const next = { type: 'confirm-shift', plan };
+      pending = next;
+      return response({
+        intent: 'replan',
+        status: 'ok',
+        text: `${plan.summary}\n\n${lines}${skipped}\n\nEvery move keeps the reservation's full item set and was checked against live stock; no new conflict is created. Nothing has moved yet. Reply "yes" to stage this plan in Operations, or "no" to stop.`,
+        toolCalls: calls,
+        pending: next,
+      });
+    }
+
+    function finishShift(calls = []) {
+      const plan = pending.plan;
+      pending = null;
+      const staged = record(calls, 'create_shift_proposal', { plan }, getTools().create_shift_proposal({ plan }));
+      if (!staged.ok) {
+        return response({
+          intent: 'replan',
+          status: 'error',
+          text: `I could not stage the plan: ${staged.error} Nothing was changed.`,
+          toolCalls: calls,
+        });
+      }
+      return response({
+        intent: 'replan',
+        status: 'ok',
+        text: `${staged.message} Review and approve it in Operations.`,
+        toolCalls: calls,
+        actions: [{ type: 'open-operations', label: 'Open Operations' }],
+      });
+    }
+
     /**
      * Route a money or contract question to a human with the booking context
      * and matching clause. It never changes a reservation: resolving the
@@ -721,6 +792,13 @@
           const slots = pending.slots;
           pending = null;
           return fillAvailability(text, slots);
+        } else if (pending.type === 'confirm-shift') {
+          if (isYes(text)) return finishShift();
+          if (isNo(text)) {
+            pending = null;
+            return response({ intent: 'confirmation', text: 'Stopped. Nothing was moved.' });
+          }
+          pending = null;
         } else if (pending.type === 'collect-cancel') {
           // The follow-up may be a reservation id or a customer name/id.
           pending = null;
@@ -733,13 +811,14 @@
       }
 
       const intent = parseIntent(text);
+      if (intent === 'replan') return proposeShift(text);
       if (intent === 'cancel') return askCancel(text);
       if (intent === 'create') return collectCreate(text);
       if (intent === 'availability') return fillAvailability(text);
       if (HELP_WORDS.test(text) && !FEE_WORDS.test(text)) {
         return response({
           intent: 'question',
-          text: `${OPENING} Try "Check availability of LGT-004 from 2026-12-10 to 2026-12-12" or "Cancel RX-1001".`,
+          text: `${OPENING} Try "Check availability of LGT-004 from 2026-12-10 to 2026-12-12", "Cancel RX-1001" or "Propose a plan to move half of today's reservations to other days".`,
         });
       }
       return answerQuestion(text);

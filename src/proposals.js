@@ -210,6 +210,21 @@
       });
     }
 
+    // Requested shift plans staged through the store stay pending until a human
+    // approves or rejects them.
+    for (const event of state.events || []) {
+      if (event.type !== 'plan.proposed' || !event.proposal) continue;
+      const snapshot = event.proposal;
+      if (statuses.has(snapshot.id)) continue;
+      if (proposals.some((proposal) => proposal.id === snapshot.id)) continue;
+      proposals.push({
+        ...snapshot,
+        status: 'pending',
+        assignedTo: 'Operations',
+        unresolved: false,
+      });
+    }
+
     // Keep decided proposals visible even after their underlying rows changed.
     // They render the recorded actions, never a freshly rebuilt plan.
     for (const [id, recorded] of statuses) {

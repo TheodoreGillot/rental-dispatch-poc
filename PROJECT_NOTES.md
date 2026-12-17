@@ -70,6 +70,23 @@ the product UI.
   only then commits. A refused approval changes nothing and returns a typed error.
   A rejected proposal also leaves every reservation untouched.
 
+## Requested shift plans
+
+- `Propose a plan to move half of today's reservations to other days` builds a
+  deterministic batch plan: confirmed and held reservations active on the studio
+  date are ordered latest-start first, the target is `ceil(count × fraction)`,
+  and each reservation moves to the nearest free range that leaves the studio
+  date (up to 60 days). Reservations with no free range are skipped and named.
+- Every move is checked against the evolving draft, so moves in one batch cannot
+  collide with each other, and the final draft is re-checked for new or worsened
+  conflicts. The assistant shows the exact list and asks before writing.
+- Confirming stages a pending `RP-SHIFT-<date>` proposal in Operations
+  (`plan.proposed` event); nothing moves until a human approves it there.
+  Approving applies the whole batch atomically through the existing proposal
+  validation; rejecting changes nothing.
+- The assistant is still rule-based: `today` means the fixed studio anchor date
+  in the seed.
+
 ## Human hand-offs
 
 - Money and contract questions are never decided by the assistant. It resolves

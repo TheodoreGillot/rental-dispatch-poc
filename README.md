@@ -61,6 +61,7 @@ mulberry32 seed. A test compares the committed bytes with the generator output.
 | `src/selectors.js` | Pure read models: KPIs, conflicts, calendar, matrix, lists, activity |
 | `src/solver.js` | Availability-based move/swap search and cancellation search |
 | `src/proposals.js` | Deterministic re-plan inbox, plan validation and apply |
+| `src/shift-plan.js` | Batch planner that moves a share of a date's reservations to free dates |
 | `src/store.js` | One store, subscriptions, validated writes, operations events |
 | `src/assistant-tools.js` | Four read tools and two store-backed write tools |
 | `src/assistant.js` | Rule-based parsing, clarification, confirmation, templates |
@@ -118,7 +119,26 @@ create_handoff({ question, category, context })
 // appends one `handoff.created` event and changes no reservation
 // -> { ok, handoff: { id, question, category, clauseId, ... }, event, message }
 // -> { ok: false, code: 'validation', error }
+
+propose_shift_plan({ fraction })
+// read-only: builds a verified batch of move actions for a share of the
+// confirmed/held reservations active on the studio date; every move leaves
+// that date and is checked against the evolving draft
+// -> { ok, found, plan: { date, activeCount, targetCount, selectedCount,
+//      actions, actionLabels, selected: [{ reservationId, customerName,
+//      from, to, shift }], skipped, feasibility, summary, detail }, message }
+
+create_shift_proposal({ plan })
+// stages the plan as a pending Operations proposal (`plan.proposed` event)
+// without moving any reservation until a human approves it
+// -> { ok, proposal: { id, reason: 'requested', actions, ... }, event, message }
+// -> { ok: false, code: 'validation'|'unavailable'|'stale', error }
 ```
+
+The demo phrase `Propose a plan to move half of today's reservations to other
+days` is parsed as a `replan` intent: the assistant shows the exact move list
+and asks for confirmation; `yes` stages `RP-SHIFT-<date>` in Operations, and
+approving it applies every move atomically through `approveProposal`.
 
 Money and contract questions go through `get_handoff_context` and then
 `create_handoff`. The reply names the booking, the customer's terms, the days

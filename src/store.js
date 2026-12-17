@@ -333,6 +333,107 @@
       return { ok: true, handoff: clone(handoff), event: clone(event) };
     }
 
+    /**
+     * Stage a requested batch shift plan in the Operations inbox. Validates
+     * every move against the current state with applyProposal (no overbooking,
+     * no new or worsened conflict) and changes no reservation until a human
+     * approves the proposal.
+     */
+    function stagePlanProposal(input = {}) {
+      const plan = input && typeof input === 'object' ? input : {};
+      const date = typeof plan.date === 'string' && plan.date ? plan.date : (seed.meta && seed.meta.anchorDate) || null;
+      if (!date) return fail('A shift plan needs a date.');
+      const dateProblem = rangeProblem('Plan', date, date);
+      if (dateProblem) return fail(dateProblem);
+      if (!Array.isArray(plan.actions) || plan.actions.length === 0) {
+        return fail('A shift plan needs at least one move action.');
+      }
+      const seen = new Set();
+      const actions = [];
+      for (const raw of plan.actions) {
+        if (!raw || raw.type !== 'move') return fail('Only move actions can be staged in a shift plan.');
+        const reservationId = typeof raw.reservationId === 'string' ? raw.reservationId.trim() : '';
+        if (!reservationId) return fail('Every move action needs a reservationId.');
+        if (seen.has(reservationId)) return fail(`List ${reservationId} once in a shift plan.`);
+        const reservation = state.reservations.find((row) => row.id === reservationId);
+        if (!reservation) return fail(`No reservation ${reservationId} exists.`);
+        if (raw.from && (raw.from.start !== reservation.start || raw.from.end !== reservation.end)) {
+          return fail(`Plan is stale: ${reservationId} dates changed. Nothing was changed.`, 'stale');
+        }
+        const target = raw.to && typeof raw.to === 'object' ? raw.to : {};
+        const targetProblem = rangeProblem(`Move ${reservationId}`, target.start, target.end);
+        if (targetProblem) return fail(targetProblem);
+        if (target.start === reservation.start && target.end === reservation.end) {
+          return fail(`Move ${reservationId} keeps the same dates.`);
+        }
+        const normalized = {
+          type: 'move',
+          reservationId,
+          from: { start: reservation.start, end: reservation.end },
+          to: { start: target.start, end: target.end },
+          shift: Number.isFinite(raw.shift) ? raw.shift : 0,
+        };
+        seen.add(reservationId);
+        actions.push(normalized);
+      }
+
+      const base = `RP-SHIFT-${date}`;
+      const taken = (candidate) => state.events.some((event) => (
+        (event.type === 'plan.proposed' && event.proposal && event.proposal.id === candidate)
+        || ((event.type === 'proposal.approved' || event.type === 'proposal.rejected')
+          && event.proposal && event.proposal.id === candidate)
+      ));
+      let version = 1;
+      let id = base;
+      while (taken(id)) {
+        version += 1;
+        id = `${base}-${version}`;
+      }
+
+      try {
+        proposals.applyProposal(state, { id, actions });
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error), (error && error.code) || 'unavailable');
+      }
+
+      const actionLabels = actions.map((action) => (
+        `Move ${action.reservationId} from ${action.from.start} to ${action.from.end} to ${action.to.start} to ${action.to.end}`
+      ));
+      const summary = typeof plan.summary === 'string' && plan.summary.trim()
+        ? plan.summary.trim().slice(0, 240)
+        : `Move ${actions.length} reservation(s) off ${date}.`;
+      const detail = typeof plan.detail === 'string' && plan.detail.trim()
+        ? plan.detail.trim().slice(0, 600)
+        : `${summary} Every move keeps the reservation's full item set and is checked against current stock.`;
+      const proposal = {
+        id,
+        version,
+        reason: 'requested',
+        reservationId: actions[0].reservationId,
+        link: actions[0].reservationId,
+        freedItems: [],
+        actions,
+        actionLabels,
+        solverMs: Number.isFinite(plan.solverMs) && plan.solverMs >= 0 ? plan.solverMs : 0,
+        feasibility: 'feasible',
+        status: 'pending',
+        assignedTo: 'Operations',
+        summary,
+        detail,
+        conflict: null,
+        unresolved: false,
+        date,
+      };
+      const event = appendEvent('plan.proposed', {
+        proposalId: proposal.id,
+        reservationId: proposal.reservationId,
+        summary: proposal.summary,
+        proposal: clone(proposal),
+      });
+      notify();
+      return { ok: true, proposal: clone(proposal), event: clone(event) };
+    }
+
     /** Restore the seed and clear every session write. One notification. */
     function reset() {
       state = clone(initial);
@@ -350,6 +451,7 @@
       approveProposal,
       rejectProposal,
       createHandoff,
+      stagePlanProposal,
       reset,
       anchorDate: seed.meta?.anchorDate || null,
       version: seed.version || 1,

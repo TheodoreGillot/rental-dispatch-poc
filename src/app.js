@@ -866,13 +866,17 @@
 
     const head = el('div', undefined, 'proposal-head');
     const titleWrap = el('div');
+    const reasonLabel = proposal.reason === 'cancellation'
+      ? 'Cancellation'
+      : proposal.reason === 'requested' ? 'Requested re-plan' : 'Conflict';
+    const reasonVariant = proposal.reason === 'conflict' ? 'conflict' : 'pending';
     titleWrap.append(
-      el('p', `${proposal.id} · ${proposal.reason === 'cancellation' ? 'Cancellation' : 'Conflict'}`, 'proposal-id'),
+      el('p', `${proposal.id} · ${reasonLabel}`, 'proposal-id'),
       el('p', proposal.summary, 'proposal-title'),
     );
     const badges = el('div', undefined, 'proposal-badges');
     badges.append(
-      badge(proposal.reason === 'cancellation' ? 'Cancellation' : 'Conflict', proposal.reason === 'cancellation' ? 'pending' : 'conflict'),
+      badge(reasonLabel, reasonVariant),
       badge(FEASIBILITY_BADGES[proposal.feasibility].label, FEASIBILITY_BADGES[proposal.feasibility].variant),
       badge(PROPOSAL_STATUS[proposal.status].label, PROPOSAL_STATUS[proposal.status].variant),
     );
