@@ -18,8 +18,8 @@ const assistantApi = require('../src/assistant.js');
 const selectors = require('../src/selectors.js');
 const proposalsApi = require('../src/proposals.js');
 
-const TODAY = '2026-11-24';
-const CLOCK = () => '2026-11-24T09:00:00.000Z';
+const TODAY = '2026-12-17';
+const CLOCK = () => '2026-12-17T09:00:00.000Z';
 
 function setup() {
   const store = createStore(seed, { now: CLOCK });

@@ -7,7 +7,7 @@ const { createStore } = require('../src/store.js');
 const proposalsApi = require('../src/proposals.js');
 const selectors = require('../src/selectors.js');
 
-const CLOCK = () => '2026-11-24T09:00:00.000Z';
+const CLOCK = () => '2026-12-17T09:00:00.000Z';
 const fresh = () => createStore(seed, { now: CLOCK });
 
 function humanState() {

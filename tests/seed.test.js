@@ -63,8 +63,9 @@ describe('seed data', () => {
     const statuses = new Set(seed.reservations.map((reservation) => reservation.status));
     assert.deepEqual([...statuses].sort(), ['cancelled', 'confirmed', 'held', 'returned']);
     const starts = seed.reservations.map((reservation) => reservation.start).sort();
-    assert.ok(starts[0] <= '2026-09-30', starts[0]);
-    assert.ok(starts[starts.length - 1] >= '2027-03-01', starts[starts.length - 1]);
+    const anchor = seed.meta.anchorDate;
+    assert.ok(starts[0] <= generator.addDays(anchor, -55), starts[0]);
+    assert.ok(starts[starts.length - 1] >= generator.addDays(anchor, 97), starts[starts.length - 1]);
     for (const reservation of seed.reservations) {
       assert.match(reservation.id, /^RX-\d{4}$/);
       assert.ok(reservation.items.length >= 2, reservation.id);

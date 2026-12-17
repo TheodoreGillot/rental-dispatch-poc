@@ -6,8 +6,8 @@ const seed = require('../data/seed.json');
 const { createStore } = require('../src/store.js');
 const selectors = require('../src/selectors.js');
 
-const CLOCK = () => '2026-11-24T09:00:00.000Z';
-const TODAY = '2026-11-24';
+const CLOCK = () => '2026-12-17T09:00:00.000Z';
+const TODAY = '2026-12-17';
 
 function fresh() {
   return createStore(seed, { now: CLOCK });

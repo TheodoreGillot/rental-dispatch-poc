@@ -16,6 +16,10 @@
     ? require('./proposals.js')
     : globalThis.RentalProposals;
 
+  const policy = typeof module !== 'undefined'
+    ? require('./policy.js')
+    : globalThis.RentalPolicy;
+
   function createAssistantTools(deps = {}) {
     const store = deps.store;
     if (!store || typeof store.getState !== 'function') {
@@ -161,6 +165,142 @@
       };
     }
 
+    /**
+     * Resolve the booking and customer a money or contract question is about,
+     * then pick the matching contract clause for the current timing. Read-only.
+     */
+    function getHandoffContext(input = {}) {
+      const text = String(input.text || '');
+      const current = state();
+      const anchorDate = store.anchorDate || null;
+      const category = input.category || policy.classifyQuestion(text);
+      let reservation = null;
+      let customer = null;
+
+      const rMatch = /\b(RX-\d{4})\b/i.exec(text);
+      if (rMatch) {
+        const id = rMatch[1].toUpperCase();
+        reservation = current.reservations.find((row) => row.id === id) || null;
+        if (!reservation) {
+          return { ok: false, code: 'not_found', error: `No reservation ${id} exists.`, category };
+        }
+        customer = current.customers.find((row) => row.id === reservation.customerId) || null;
+      } else {
+        const cMatch = /\b(CUS-\d{1,4})\b/i.exec(text);
+        if (cMatch) {
+          customer = current.customers.find((row) => row.id === cMatch[1].toUpperCase()) || null;
+        }
+        if (!customer) {
+          const lower = text.toLowerCase();
+          const matches = current.customers
+            .filter((row) => row.name && lower.includes(row.name.toLowerCase()))
+            .sort((a, b) => b.name.length - a.name.length);
+          customer = matches[0] || null;
+        }
+        if (!customer) {
+          return {
+            ok: true,
+            found: false,
+            ambiguous: false,
+            category,
+            message: 'No booking or customer was named.',
+          };
+        }
+        const open = current.reservations
+          .filter((row) => row.customerId === customer.id && (row.status === 'confirmed' || row.status === 'held'))
+          .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+        if (open.length === 0) {
+          return {
+            ok: true,
+            found: false,
+            ambiguous: false,
+            category,
+            customerId: customer.id,
+            customerName: customer.name,
+            message: `${customer.name} has no open reservation on file.`,
+          };
+        }
+        if (open.length > 1) {
+          return {
+            ok: true,
+            found: false,
+            ambiguous: true,
+            category,
+            customerId: customer.id,
+            customerName: customer.name,
+            candidates: open.slice(0, 6).map((row) => ({
+              id: row.id,
+              start: row.start,
+              end: row.end,
+              status: row.status,
+            })),
+            message: `${customer.name} has ${open.length} open reservations.`,
+          };
+        }
+        reservation = open[0];
+      }
+
+      const terms = customer && customer.terms ? customer.terms : null;
+      const days = policy.daysBeforeStart(anchorDate, reservation.start);
+      const clause = policy.resolveClause(terms, category, days);
+      const context = {
+        reservationId: reservation.id,
+        reservationStatus: reservation.status,
+        customerId: customer ? customer.id : reservation.customerId,
+        customerName: customer ? customer.name : reservation.customerId,
+        start: reservation.start,
+        end: reservation.end,
+        anchorDate,
+        daysBeforeStart: days,
+        termsCode: terms ? terms.code : null,
+        termsLabel: terms ? terms.label : null,
+        depositPercent: terms && Number.isFinite(terms.depositPercent) ? terms.depositPercent : null,
+        category,
+        categoryLabel: policy.categoryLabel(category),
+        clause,
+      };
+      return {
+        ok: true,
+        found: true,
+        category,
+        context,
+        message: `Context for ${reservation.id} resolved.`,
+      };
+    }
+
+    /** Stage a human hand-off from resolved context. Writes one event only. */
+    function createHandoff(input = {}) {
+      const context = input.context || {};
+      const category = input.category || context.category || 'contract';
+      const label = context.categoryLabel || policy.categoryLabel(category);
+      const target = context.reservationId ? ` for ${context.reservationId}` : '';
+      const result = store.createHandoff({
+        question: input.question,
+        category,
+        reservationId: context.reservationId || null,
+        customerId: context.customerId || null,
+        customerName: context.customerName || null,
+        start: context.start || null,
+        end: context.end || null,
+        termsCode: context.termsCode || null,
+        termsLabel: context.termsLabel || null,
+        depositPercent: context.depositPercent,
+        daysBeforeStart: context.daysBeforeStart,
+        clauseId: context.clause ? context.clause.clauseId : null,
+        clauseTitle: context.clause ? context.clause.title : null,
+        clauseText: context.clause ? context.clause.text : null,
+        refundPercent: context.clause ? context.clause.refundPercent : null,
+        summary: `${label}${target} routed to a human dispatcher`,
+      });
+      if (!result.ok) return { ok: false, code: result.code || 'validation', error: result.error };
+      return {
+        ok: true,
+        handoff: result.handoff,
+        event: result.event,
+        message: `Hand-off ${result.handoff.id} created for a human dispatcher. Nothing was changed on any reservation.`,
+      };
+    }
+
     return {
       check_availability: checkAvailability,
       create_reservation: createReservation,
@@ -168,6 +308,8 @@
       get_reservation: getReservation,
       get_customer: getCustomer,
       get_item: getItem,
+      get_handoff_context: getHandoffContext,
+      create_handoff: createHandoff,
     };
   }
 

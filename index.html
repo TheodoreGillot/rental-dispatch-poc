@@ -349,6 +349,15 @@
             <div id="proposal-state" class="state" role="status" hidden></div>
             <ul id="proposal-list" class="proposal-list"></ul>
           </section>
+
+          <section class="card" aria-labelledby="handoff-list-title">
+            <div class="section-head">
+              <h2 id="handoff-list-title">Human hand-offs</h2>
+              <span class="count-pill" id="handoff-count">0</span>
+            </div>
+            <div id="handoff-state" class="state state-empty" role="status">No money or contract questions routed yet.</div>
+            <ul id="handoff-list" class="proposal-list"></ul>
+          </section>
         </section>
 
         <section class="view" id="view-assistant" aria-labelledby="assistant-title" hidden>
@@ -433,6 +442,7 @@
   </aside>
 
   <script src="src/validation.js"></script>
+  <script src="src/policy.js"></script>
   <script src="src/selectors.js"></script>
   <script src="src/solver.js"></script>
   <script src="src/proposals.js"></script>

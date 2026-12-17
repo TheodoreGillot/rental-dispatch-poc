@@ -41,7 +41,7 @@ paths A–D and static project checks.
 
 `data/seed.json` holds 150 equipment lines, 60 customers and 300 reservations
 spanning two months back and four months ahead of the fixed studio date
-(`2026-11-24`). It includes five deliberate stock conflicts and recent
+(`2026-12-17`). It includes five deliberate stock conflicts and recent
 cancellations, so Operations has real work on first load. Every deliberate
 conflict is placed where a single move or swap can clear it; the generator
 asserts this at build time.
@@ -57,6 +57,7 @@ mulberry32 seed. A test compares the committed bytes with the generator output.
 | `styles.css` | Design system, responsive shell, tables, calendar, chat, panel |
 | `favicon.svg` | Logo mark |
 | `src/validation.js` | Real-date checks, inclusive ranges, day arithmetic |
+| `src/policy.js` | Contract policy lookup: question category, refund tier and clause for a booking |
 | `src/selectors.js` | Pure read models: KPIs, conflicts, calendar, matrix, lists, activity |
 | `src/solver.js` | Availability-based move/swap search and cancellation search |
 | `src/proposals.js` | Deterministic re-plan inbox, plan validation and apply |
@@ -103,7 +104,27 @@ get_reservation(id)
 get_customer(query)
 get_item(query)
 // -> { ok, query, found, matches, message }
+
+get_handoff_context({ text, category })
+// read-only: resolves the referenced booking and customer, picks the contract
+// clause and refund tier for the days before start
+// -> { ok, found, ambiguous, category, context: { reservationId, customerName,
+//      start, end, daysBeforeStart, termsCode, termsLabel, depositPercent,
+//      clause: { clauseId, title, text, refundPercent } }, message }
+// -> { ok: true, found: false, candidates: [{ id, start, end }], message }
+// -> { ok: false, code: 'not_found', error }
+
+create_handoff({ question, category, context })
+// appends one `handoff.created` event and changes no reservation
+// -> { ok, handoff: { id, question, category, clauseId, ... }, event, message }
+// -> { ok: false, code: 'validation', error }
 ```
+
+Money and contract questions go through `get_handoff_context` and then
+`create_handoff`. The reply names the booking, the customer's terms, the days
+before start and the matching clause; it never decides the outcome or changes a
+reservation. The hand-off appears in Operations under "Human hand-offs" and in
+the Home activity feed.
 
 The assistant calls these tools only. It never mutates state and never invents
 availability: every number in a reply comes from a tool result. It is rule-based

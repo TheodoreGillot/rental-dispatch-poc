@@ -17,7 +17,7 @@ const selectors = require('../src/selectors.js');
 const solver = require('../src/solver.js');
 
 const SEED = 1337;
-const ANCHOR = '2026-11-24';
+const ANCHOR = '2026-12-17';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function mulberry32(seed) {
@@ -99,6 +99,58 @@ const CLIENT_TYPES = [
   'production company', 'agency', 'freelance photographer', 'event organiser',
 ];
 
+// Contract terms attached to customers by index, not by random draw, so the
+// PRNG stream and every generated reservation stay unchanged.
+const TERMS = [
+  {
+    code: 'STANDARD',
+    label: 'Standard rental terms',
+    depositPercent: 30,
+    refundSchedule: [
+      { clauseId: '4.1', minDaysBeforeStart: 14, refundPercent: 100, title: 'Cancellation — 14 or more days before start', text: 'Cancelled 14 or more days before the start date: the deposit is refunded in full.' },
+      { clauseId: '4.2', minDaysBeforeStart: 7, refundPercent: 50, title: 'Cancellation — 7 to 13 days before start', text: 'Cancelled 7 to 13 days before the start date: 50% of the deposit is refunded.' },
+      { clauseId: '4.3', minDaysBeforeStart: 0, refundPercent: 0, title: 'Cancellation — under 7 days before start', text: 'Cancelled under 7 days before the start date: the deposit is retained in full.' },
+    ],
+    clauses: {
+      deposit: { clauseId: '5.1', title: 'Deposit', text: 'A 30% deposit confirms the booking and is applied to the final invoice.' },
+      fee: { clauseId: '4.4', title: 'Change fees', text: 'Date changes requested within 7 days of the start date may incur an administration fee.' },
+      liability: { clauseId: '6.1', title: 'Damage and liability', text: 'The customer is liable for loss or damage during the rental period up to the replacement value.' },
+      contract: { clauseId: '2.1', title: 'Rental agreement', text: 'The signed rental agreement governs the booking; amendments must be confirmed in writing.' },
+    },
+  },
+  {
+    code: 'FLEX',
+    label: 'Flex rental terms',
+    depositPercent: 20,
+    refundSchedule: [
+      { clauseId: '4.1', minDaysBeforeStart: 7, refundPercent: 100, title: 'Cancellation — 7 or more days before start', text: 'Cancelled 7 or more days before the start date: the deposit is refunded in full.' },
+      { clauseId: '4.2', minDaysBeforeStart: 3, refundPercent: 50, title: 'Cancellation — 3 to 6 days before start', text: 'Cancelled 3 to 6 days before the start date: 50% of the deposit is refunded.' },
+      { clauseId: '4.3', minDaysBeforeStart: 0, refundPercent: 0, title: 'Cancellation — under 3 days before start', text: 'Cancelled under 3 days before the start date: the deposit is retained in full.' },
+    ],
+    clauses: {
+      deposit: { clauseId: '5.1', title: 'Deposit', text: 'A 20% deposit confirms the booking and is applied to the final invoice.' },
+      fee: { clauseId: '4.4', title: 'Change fees', text: 'Date changes are free up to 3 days before the start date; later changes may incur an administration fee.' },
+      liability: { clauseId: '6.1', title: 'Damage and liability', text: 'The customer is liable for loss or damage during the rental period up to the replacement value.' },
+      contract: { clauseId: '2.1', title: 'Rental agreement', text: 'The signed rental agreement governs the booking; amendments must be confirmed in writing.' },
+    },
+  },
+  {
+    code: 'STRICT',
+    label: 'Strict rental terms',
+    depositPercent: 40,
+    refundSchedule: [
+      { clauseId: '4.1', minDaysBeforeStart: 14, refundPercent: 50, title: 'Cancellation — 14 or more days before start', text: 'Cancelled 14 or more days before the start date: 50% of the deposit is refunded.' },
+      { clauseId: '4.2', minDaysBeforeStart: 0, refundPercent: 0, title: 'Cancellation — under 14 days before start', text: 'Cancelled under 14 days before the start date: the deposit is retained in full.' },
+    ],
+    clauses: {
+      deposit: { clauseId: '5.1', title: 'Deposit', text: 'A 40% deposit confirms the booking and is applied to the final invoice.' },
+      fee: { clauseId: '4.3', title: 'Change fees', text: 'Date changes are not included; any change is handled as a cancellation and rebooking.' },
+      liability: { clauseId: '6.1', title: 'Damage and liability', text: 'The customer is liable for loss or damage during the rental period up to the replacement value.' },
+      contract: { clauseId: '2.1', title: 'Rental agreement', text: 'The signed rental agreement governs the booking; amendments must be confirmed in writing.' },
+    },
+  },
+];
+
 function pick(random, list) {
   return list[Math.floor(random() * list.length)];
 }
@@ -145,6 +197,7 @@ function makeCustomers(random) {
         phone: `+44 7700 9${String(10000 + index).slice(-4)}`,
       },
       clientType,
+      terms: JSON.parse(JSON.stringify(TERMS[index % TERMS.length])),
       history: { totalBookings: 0, lastBookingDate: null, reservationIds: [] },
     });
   }

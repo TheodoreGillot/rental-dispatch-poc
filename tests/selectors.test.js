@@ -6,8 +6,8 @@ const seed = require('../data/seed.json');
 const { createStore } = require('../src/store.js');
 const selectors = require('../src/selectors.js');
 
-const TODAY = '2026-11-24';
-const CLOCK = () => '2026-11-24T09:00:00.000Z';
+const TODAY = '2026-12-17';
+const CLOCK = () => '2026-12-17T09:00:00.000Z';
 
 function baseState() {
   return {
@@ -39,7 +39,7 @@ describe('KPIs', () => {
 
   test('a KPI changes when the studio date moves', () => {
     const state = baseState();
-    const next = selectors.kpis(state, '2026-11-25');
+    const next = selectors.kpis(state, '2026-12-18');
     assert.notEqual(next.pickupsToday, selectors.kpis(state, TODAY).pickupsToday);
   });
 });
@@ -88,9 +88,9 @@ describe('conflicts and matrix', () => {
 describe('calendarMonth', () => {
   test('returns real days, reservation counts and item totals', () => {
     const state = baseState();
-    const month = selectors.calendarMonth(state, 2026, 10);
-    assert.equal(month.label, 'November 2026');
-    assert.equal(month.days.length, 30);
+    const month = selectors.calendarMonth(state, 2026, 11);
+    assert.equal(month.label, 'December 2026');
+    assert.equal(month.days.length, 31);
     assert.ok(month.totalReservations > 0);
     const day = month.days.find((row) => row.date === TODAY);
     assert.ok(day.count >= 3);
@@ -102,17 +102,17 @@ describe('calendarMonth', () => {
     const store = createStore(seed, { now: CLOCK });
     const state = store.getState();
     const item = freeItem(state, TODAY, TODAY, 1);
-    const before = selectors.calendarMonth(state, 2026, 10).days.find((row) => row.date === TODAY).count;
+    const before = selectors.calendarMonth(state, 2026, 11).days.find((row) => row.date === TODAY).count;
     const created = store.commitReservation({
       customerId: state.customers[0].id,
       start: TODAY,
       end: TODAY,
       items: [{ stockId: item.stockId, quantity: 1 }],
     });
-    const afterCreate = selectors.calendarMonth(store.getState(), 2026, 10).days.find((row) => row.date === TODAY).count;
+    const afterCreate = selectors.calendarMonth(store.getState(), 2026, 11).days.find((row) => row.date === TODAY).count;
     assert.equal(afterCreate, before + 1);
     store.cancelReservation(created.reservation.id);
-    const afterCancel = selectors.calendarMonth(store.getState(), 2026, 10).days.find((row) => row.date === TODAY).count;
+    const afterCancel = selectors.calendarMonth(store.getState(), 2026, 11).days.find((row) => row.date === TODAY).count;
     assert.equal(afterCancel, before);
   });
 });
@@ -182,7 +182,7 @@ describe('needsAttention and activity', () => {
     const state = baseState();
     const held = state.reservations.find((reservation) => reservation.status === 'confirmed');
     held.status = 'held';
-    held.end = '2026-11-25';
+    held.end = '2026-12-18';
     const rows = selectors.needsAttention(state, TODAY);
     const types = new Set(rows.map((row) => row.type));
     assert.ok(types.has('conflict'));

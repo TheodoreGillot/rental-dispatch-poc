@@ -70,6 +70,20 @@ the product UI.
   only then commits. A refused approval changes nothing and returns a typed error.
   A rejected proposal also leaves every reservation untouched.
 
+## Human hand-offs
+
+- Money and contract questions are never decided by the assistant. It resolves
+  the booking and customer (by `RX-…` id or customer name), reads the customer's
+  recorded terms (`STANDARD`, `FLEX` or `STRICT`) and picks the clause and
+  refund tier for the days between the studio date and the booking start.
+- The reply quotes the booking, the terms, the deposit percentage, the clause
+  and the tier percentage, says nothing was changed, and appends one
+  `handoff.created` event. No reservation, stock or proposal is touched.
+- Hand-offs appear in Operations under "Human hand-offs" and in Home activity.
+  They are a record for a human dispatcher; there is no dispatch workflow,
+  email or notification beyond the in-page event.
+- Terms are fixture contract text generated deterministically with the seed.
+
 ## Resetting the data
 
 - Writes live in page memory and are lost on reload; the seed file is the source.
@@ -100,7 +114,7 @@ the product UI.
   2026-12-12". It asks a clarifying question instead of guessing when a customer
   or item is ambiguous, and it rejects decimal or negative quantities rather than
   rounding them.
-- The studio date is the fixed anchor in `data/seed.json` (`2026-11-24`), so KPIs
+- The studio date is the fixed anchor in `data/seed.json` (`2026-12-17`), so KPIs
   stay reproducible instead of moving with the viewer's clock.
 - Layout at 1280 px and 375 px, sticky headers and native focus appearance were
   verified from CSS only; no browser is installed in this environment.

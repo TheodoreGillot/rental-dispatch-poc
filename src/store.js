@@ -281,6 +281,58 @@
       return { ok: true, proposal: clone(snapshot), event: clone(event) };
     }
 
+    /**
+     * Record a money or contract question as a task for a human dispatcher.
+     * It touches no reservation; it only appends one operations event and
+     * notifies subscribers once.
+     * @returns {{ok: true, handoff: object, event: object} | {ok: false, code: string, error: string}}
+     */
+    function createHandoff(input = {}) {
+      const question = typeof input.question === 'string' ? input.question.trim() : '';
+      if (!question) return fail('A hand-off needs the original question.');
+      if (question.length > 500) return fail('Shorten the question to 500 characters or fewer.');
+      const category = typeof input.category === 'string' && input.category.trim()
+        ? input.category.trim()
+        : 'contract';
+      const reservationId = input.reservationId ? String(input.reservationId) : null;
+      if (reservationId && !state.reservations.some((row) => row.id === reservationId)) {
+        return fail(`No reservation ${reservationId} exists.`);
+      }
+      const count = state.events.filter((event) => event.type === 'handoff.created').length;
+      const handoff = {
+        id: `HO-${1001 + count}`,
+        question,
+        category,
+        reservationId,
+        customerId: input.customerId || null,
+        customerName: input.customerName || null,
+        start: input.start || null,
+        end: input.end || null,
+        termsCode: input.termsCode || null,
+        termsLabel: input.termsLabel || null,
+        depositPercent: Number.isFinite(input.depositPercent) ? input.depositPercent : null,
+        daysBeforeStart: Number.isFinite(input.daysBeforeStart) ? input.daysBeforeStart : null,
+        clauseId: input.clauseId || null,
+        clauseTitle: input.clauseTitle || null,
+        clauseText: input.clauseText || null,
+        refundPercent: Number.isFinite(input.refundPercent) ? input.refundPercent : null,
+        status: 'awaiting-dispatch',
+        summary: typeof input.summary === 'string' && input.summary.trim()
+          ? input.summary.trim()
+          : 'Question routed to a human dispatcher',
+        createdAt: now(),
+      };
+      const event = appendEvent('handoff.created', {
+        handoffId: handoff.id,
+        reservationId,
+        customerId: handoff.customerId,
+        summary: handoff.summary,
+        handoff: clone(handoff),
+      });
+      notify();
+      return { ok: true, handoff: clone(handoff), event: clone(event) };
+    }
+
     /** Restore the seed and clear every session write. One notification. */
     function reset() {
       state = clone(initial);
@@ -297,6 +349,7 @@
       cancelReservation,
       approveProposal,
       rejectProposal,
+      createHandoff,
       reset,
       anchorDate: seed.meta?.anchorDate || null,
       version: seed.version || 1,

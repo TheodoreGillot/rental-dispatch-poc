@@ -10,9 +10,13 @@
     ? require('./validation.js')
     : globalThis.RentalValidation;
 
+  const policy = typeof module !== 'undefined'
+    ? require('./policy.js')
+    : globalThis.RentalPolicy;
+
   const LLM_CALLS = 0;
 
-  const OPENING = 'I am an AI assistant, and answers may need checking. I can check availability, create a reservation, cancel one, or look up a customer, item or reservation. Every write goes through the reservation store and waits for your confirmation.';
+  const OPENING = 'I am an AI assistant, and answers may need checking. I can check availability, create a reservation, cancel one, or look up a customer, item or reservation. Every write goes through the reservation store and waits for your confirmation. Money and contract questions are routed to a human dispatcher with the relevant clause.';
 
   const DATE = /\b(\d{4}-\d{2}-\d{2})\b/g;
   const STOCK_ID = /\b([A-Z]{2,4}-\d{2,4})\b/gi;
@@ -567,8 +571,98 @@
       });
     }
 
+    /**
+     * Route a money or contract question to a human with the booking context
+     * and matching clause. It never changes a reservation: resolving the
+     * context is read-only, and a resolved question appends one hand-off event.
+     */
+    function moneyReply(calls, probeText, saved = {}) {
+      const category = saved.category || policy.classifyQuestion(probeText);
+      const question = saved.question || probeText;
+      const ctx = record(calls, 'get_handoff_context', { text: probeText, category }, getTools().get_handoff_context({ text: probeText, category }));
+      if (!ctx.ok) {
+        return response({
+          intent: 'question',
+          status: 'error',
+          text: `${ctx.error} Money and contract questions go to a human dispatcher; I cannot decide them. Nothing was changed.`,
+          toolCalls: calls,
+        });
+      }
+      if (!ctx.found) {
+        if (ctx.ambiguous) {
+          const list = (ctx.candidates || []).map((row) => `${row.id} (${row.start} to ${row.end})`).join(', ');
+          return response({
+            intent: 'question',
+            status: 'ok',
+            text: `${ctx.customerName} has several open reservations: ${list}. Which booking is this about? Give me the id. Money and contract questions go to a human dispatcher; I cannot decide them. Nothing was changed.`,
+            toolCalls: calls,
+            pending: { type: 'collect-handoff', question, category },
+          });
+        }
+        const lead = ctx.customerName ? `${ctx.message} ` : '';
+        return response({
+          intent: 'question',
+          status: 'ok',
+          text: `${lead}Money and contract questions go to a human dispatcher; I cannot decide them. Nothing was changed. Which booking is this about? Give me an RX id or the customer name.`,
+          toolCalls: calls,
+          pending: { type: 'collect-handoff', question, category },
+        });
+      }
+
+      const context = ctx.context;
+      const created = record(
+        calls,
+        'create_handoff',
+        { question, category, reservationId: context.reservationId },
+        getTools().create_handoff({ question, category, context }),
+      );
+      if (!created.ok) {
+        return response({
+          intent: 'question',
+          status: 'error',
+          text: `I could not create the hand-off: ${created.error} Nothing was changed.`,
+          toolCalls: calls,
+        });
+      }
+
+      const clause = context.clause || {};
+      const timing = context.daysBeforeStart === null
+        ? ''
+        : `, ${context.daysBeforeStart} day(s) before start`;
+      const bookingLine = `Booking: ${context.reservationId} · ${context.customerName} · ${context.start} to ${context.end}${timing}.`;
+      const termsLine = context.termsLabel
+        ? `Terms: ${context.termsLabel}${context.depositPercent !== null ? `, ${context.depositPercent}% deposit` : ''}.`
+        : 'Terms: no terms are recorded for this customer.';
+      const clauseLine = clause.clauseId
+        ? `Relevant contract clause ${clause.clauseId} — ${clause.title}: ${clause.text}`
+        : `Relevant contract clause: ${clause.text || 'not recorded for this customer.'}`;
+      let tierNote = '';
+      if (category === 'refund' && Number.isFinite(clause.refundPercent)) {
+        tierNote = ` At ${context.daysBeforeStart} day(s) before start the schedule gives ${clause.refundPercent}% refund of the deposit.`;
+      } else if (category === 'deposit' && Number.isFinite(clause.refundPercent)) {
+        tierNote = ` At ${context.daysBeforeStart} day(s) before start the cancellation schedule gives ${clause.refundPercent}% refund of the deposit.`;
+      }
+
+      return response({
+        intent: 'question',
+        status: 'ok',
+        text: [
+          `I can't decide money or contract questions — a human dispatcher must. I passed the context on as ${created.handoff.id}.`,
+          bookingLine,
+          termsLine,
+          `${clauseLine}${tierNote}`,
+          'Nothing was changed. Open Operations to review the hand-off.',
+        ].join('\n\n'),
+        toolCalls: calls,
+        actions: [{ type: 'open-operations', label: 'Open Operations' }],
+      });
+    }
+
     function answerQuestion(text) {
       const calls = [];
+      if (FEE_WORDS.test(text)) {
+        return moneyReply(calls, text, { question: text, category: policy.classifyQuestion(text) });
+      }
       const idMatch = RESERVATION_ID.exec(text);
       if (idMatch) {
         const lookup = callReservation(calls, idMatch[1].toUpperCase());
@@ -588,13 +682,6 @@
         if (!found.found) return response({ intent: 'lookup', status: 'error', text: found.message, toolCalls: calls });
         const lines = found.matches.slice(0, 5).map((item) => `${item.stockId} ${item.name}, ${item.category}, ${item.quantityOwned} owned, ${item.maintenance}`).join('; ');
         return response({ intent: 'lookup', status: 'ok', text: lines, toolCalls: calls });
-      }
-      if (FEE_WORDS.test(text)) {
-        return response({
-          intent: 'question',
-          text: 'Money and contract questions go to a human dispatcher; I cannot decide them. Nothing was changed.',
-          toolCalls: calls,
-        });
       }
       return response({
         intent: 'question',
@@ -638,6 +725,10 @@
           // The follow-up may be a reservation id or a customer name/id.
           pending = null;
           return askCancel(`cancel ${text}`);
+        } else if (pending.type === 'collect-handoff') {
+          const saved = pending;
+          pending = null;
+          return moneyReply([], text, saved);
         }
       }
 

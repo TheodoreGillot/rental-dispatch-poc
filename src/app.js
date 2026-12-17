@@ -100,6 +100,9 @@
     proposalCount: $('proposal-count'),
     proposalState: $('proposal-state'),
     proposalList: $('proposal-list'),
+    handoffCount: $('handoff-count'),
+    handoffState: $('handoff-state'),
+    handoffList: $('handoff-list'),
     chatLog: $('chat-log'),
     chatStatus: $('chat-status'),
     chatChips: $('chat-chips'),
@@ -128,7 +131,7 @@
   let store = null;
   let tools = null;
   let assistant = null;
-  let anchorDate = '2026-11-24';
+  let anchorDate = '2026-12-17';
   let calendar = { year: 2026, month: 10, selected: null, ready: false };
   let equipmentSort = { key: 'name', dir: 'asc' };
   let reservationSort = { key: 'start', dir: 'asc' };
@@ -253,7 +256,7 @@
   }
 
   function start(seed) {
-    anchorDate = seed.meta?.anchorDate || '2026-11-24';
+    anchorDate = seed.meta?.anchorDate || '2026-12-17';
     store = storeApi.createStore(seed);
     tools = toolsApi.createAssistantTools({ store });
     assistant = assistantApi.createAssistant({ getTools: () => tools });
@@ -369,7 +372,7 @@
     els.kpiReturns.textContent = String(stats.returnsToday);
     els.kpiOut.textContent = String(stats.equipmentOutToday);
     els.kpiConflicts.textContent = String(stats.openConflicts);
-    els.homeTitle.textContent = 'Good morning, Léa';
+    els.homeTitle.textContent = 'Good morning';
 
     let attention = [];
     try {
@@ -741,6 +744,7 @@
   }
 
   function renderOperations(state = store.getState(), highlightId = null, proposalRows = null) {
+    renderHandoffs(state);
     let proposals;
     try {
       const rows = proposalRows || proposalsApi.buildProposals(state);
@@ -770,6 +774,90 @@
   function highlightProposal(id) {
     els.proposalFilter.value = 'all';
     renderOperations(store.getState(), id);
+  }
+
+  const HANDOFF_CATEGORIES = {
+    refund: 'Refund question',
+    deposit: 'Deposit question',
+    fee: 'Fee question',
+    liability: 'Liability question',
+    contract: 'Contract question',
+  };
+
+  function renderHandoffs(state) {
+    const handoffs = state.events
+      .filter((event) => event.type === 'handoff.created' && event.handoff)
+      .map((event) => event.handoff)
+      .reverse();
+    els.handoffCount.textContent = String(handoffs.length);
+    if (handoffs.length === 0) {
+      els.handoffList.replaceChildren();
+      els.handoffState.textContent = 'No money or contract questions routed yet.';
+      els.handoffState.hidden = false;
+      return;
+    }
+    els.handoffState.hidden = true;
+    els.handoffState.textContent = '';
+    els.handoffList.replaceChildren(...handoffs.map((handoff) => handoffCard(handoff)));
+  }
+
+  function handoffCard(handoff) {
+    const item = el('li', undefined, 'proposal is-human');
+    const head = el('div', undefined, 'proposal-head');
+    const titleWrap = el('div');
+    titleWrap.append(
+      el('p', `${handoff.id} · ${HANDOFF_CATEGORIES[handoff.category] || 'Contract question'}`, 'proposal-id'),
+      el('p', handoff.summary, 'proposal-title'),
+    );
+    const badges = el('div', undefined, 'proposal-badges');
+    badges.append(badge('Human hand-off', 'human'), badge('Awaiting dispatch', 'human'));
+    head.append(titleWrap, badges);
+
+    const meta = el('div', undefined, 'proposal-meta');
+    if (handoff.reservationId) {
+      meta.append(button(`Reservation ${handoff.reservationId}`, 'proposal-link', () => openReservation(handoff.reservationId)));
+    }
+    if (handoff.customerName) meta.append(el('span', handoff.customerName));
+    if (handoff.start && handoff.end) {
+      const timing = Number.isFinite(handoff.daysBeforeStart)
+        ? ` (${handoff.daysBeforeStart} day(s) before start)`
+        : '';
+      meta.append(el('span', `${handoff.start} to ${handoff.end}${timing}`));
+    }
+    meta.append(el('span', 'Assigned to a human dispatcher'), el('span', eventTime(handoff.createdAt), 'solver-time'));
+
+    const question = el('p', `“${handoff.question}”`, 'handoff-question');
+
+    const sections = [];
+    const context = el('section', undefined, 'proposal-section');
+    context.append(el('h4', 'Context passed to dispatch'));
+    const facts = el('ul');
+    if (handoff.termsLabel) {
+      const deposit = Number.isFinite(handoff.depositPercent) ? `, ${handoff.depositPercent}% deposit` : '';
+      facts.append(el('li', `Terms: ${handoff.termsLabel} (${handoff.termsCode || 'recorded'})${deposit}`));
+    } else {
+      facts.append(el('li', 'Terms: none recorded for this customer'));
+    }
+    if (handoff.clauseId) {
+      facts.append(el('li', `Clause ${handoff.clauseId} — ${handoff.clauseTitle || 'Contract clause'}`));
+    }
+    if (Number.isFinite(handoff.refundPercent)) {
+      facts.append(el('li', `Schedule at ${handoff.daysBeforeStart} day(s) before start: ${handoff.refundPercent}% of the deposit`));
+    }
+    context.append(facts);
+    sections.push(context);
+
+    if (handoff.clauseText) {
+      const clause = el('section', undefined, 'proposal-section');
+      clause.append(el('h4', 'Relevant clause text'), el('p', handoff.clauseText, 'note'));
+      sections.push(clause);
+    }
+
+    const actions = el('div', undefined, 'proposal-actions');
+    actions.append(el('span', 'A human dispatcher decides this. No reservation was changed.', 'note'));
+
+    item.append(head, question, meta, ...sections, actions);
+    return item;
   }
 
   function proposalCard(proposal, highlightId) {
@@ -1338,6 +1426,10 @@
       summary = known[event.type] || 'Change saved';
     }
     const reservationId = event.reservationId || event.proposal?.reservationId || null;
+    if (event.type === 'handoff.created') {
+      showToast(summary, 'Open Operations', () => showTab('operations'));
+      return;
+    }
     const target = reservationId ? () => openReservation(reservationId) : null;
     showToast(summary, target ? `${labels[event.type] || 'Open'} ${reservationId}` : null, target);
   }
